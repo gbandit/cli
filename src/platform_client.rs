@@ -109,8 +109,7 @@ impl PlatformClient {
         unreachable!("the last attempt always returns")
     }
 
-    /// Both sources come from the same store, so one call shape serves both
-    /// (platform: docs/plans/tenant_logs_via_loki.md).
+    /// Both sources come from the same store, so one call shape serves both.
     pub(crate) async fn logs(
         &self,
         environment: &str,
