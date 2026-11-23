@@ -32,7 +32,7 @@ pub(crate) struct ScaffoldOptions<'a> {
 
 /// The platform's limit (`MAX_PROJECT_SLUG_LEN` in tenant-routing): the slug
 /// has to fit inside the project's 63-character Kubernetes namespace name.
-pub(crate) const MAX_SLUG_LEN: usize = 55;
+pub(crate) const MAX_SLUG_LEN: usize = 50;
 
 pub(crate) fn scaffold_project(printer: &Printer, opts: ScaffoldOptions<'_>) -> Result<()> {
     if !is_valid_slug(opts.slug) {
