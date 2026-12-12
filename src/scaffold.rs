@@ -348,7 +348,7 @@ mod tests {
 "#;
 
     fn parse(text: &str) -> serde_json::Value {
-        jsonc_parser::parse_to_serde_value(text, &Default::default())
+        jsonc_parser::parse_to_serde_value::<Option<serde_json::Value>>(text, &Default::default())
             .unwrap()
             .unwrap()
     }

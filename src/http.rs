@@ -23,6 +23,9 @@ pub(crate) fn http_client() -> reqwest::Client {
         reqwest::header::USER_AGENT,
         reqwest::header::HeaderValue::from_static("gbandit-cli"),
     );
+    // reqwest's `rustls` feature would add aws-lc-rs next to the ring that
+    // other dependencies bring, and rustls refuses to pick between them.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .default_headers(headers)
         .build()

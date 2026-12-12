@@ -125,9 +125,10 @@ fn read_gbandit_jsonc() -> Result<ProjectConfig> {
 }
 
 fn parse_config(text: &str) -> Result<ProjectConfig> {
-    let value = jsonc_parser::parse_to_serde_value(text, &Default::default())
-        .map_err(|err| anyhow::anyhow!("failed to parse gbandit.jsonc: {err}"))?
-        .context("gbandit.jsonc is empty")?;
+    let value =
+        jsonc_parser::parse_to_serde_value::<Option<serde_json::Value>>(text, &Default::default())
+            .map_err(|err| anyhow::anyhow!("failed to parse gbandit.jsonc: {err}"))?
+            .context("gbandit.jsonc is empty")?;
     serde_json::from_value(value).context(
         "failed to read gbandit.jsonc; see https://docs.gbandit.com/deploy#gbandit-jsonc \
          (or run: gbandit docs deploy)",
