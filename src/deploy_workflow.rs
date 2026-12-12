@@ -9,7 +9,7 @@ use crate::config::ProjectConfig;
 use crate::deploy_archive::build_project_archive;
 use crate::git;
 use crate::http::{ApiError, problem_types};
-use crate::pipeline_watch::{RunFailed, watch_pipeline};
+use crate::pipeline_watch::RunFailed;
 use crate::platform_client::{DeployPipeline, PlatformClient};
 use crate::printer::Printer;
 use crate::scaffold::title_from_slug;
@@ -306,15 +306,10 @@ impl<'a> DeployWorkflow<'a> {
         self.printer
             .progress(format!("Deploying project {}...", config.project));
         let watch = timing::start("watch");
-        watch_pipeline(
-            self.printer,
-            prepared.client.http(),
-            prepared.client.origin(),
-            prepared.client.token(),
-            upload.pipeline_run_id,
-            "Deploy",
-        )
-        .await?;
+        prepared
+            .client
+            .watch_pipeline(self.printer, upload.pipeline_run_id, "Deploy")
+            .await?;
         watch.end();
         Ok(Attempt::Succeeded)
     }

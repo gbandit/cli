@@ -3,18 +3,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-/// Reqwest client preconfigured with `Gbandit-Client` so backends can
-/// route per-version behaviour (e.g. archive format support) and
-/// `X-Gbandit-Cli-Version` so the platform can reject outdated CLIs (426).
+/// Reqwest client preconfigured with `X-Gbandit-Cli-Version` so the platform
+/// can reject outdated CLIs (426).
 pub(crate) fn http_client() -> reqwest::Client {
     let mut headers = reqwest::header::HeaderMap::new();
-    let value = format!("gbandit-cli/{}", crate::BUILD_VERSION);
-    let header =
-        reqwest::header::HeaderValue::from_str(&value).expect("build version must be ASCII");
-    headers.insert(
-        reqwest::header::HeaderName::from_static("gbandit-client"),
-        header,
-    );
     headers.insert(
         reqwest::header::HeaderName::from_static("x-gbandit-cli-version"),
         reqwest::header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),

@@ -25,10 +25,7 @@ impl ProjectConfig {
     /// Local developer preference only. The Pi Agent runs without this config
     /// and always auto-commits: agent-written code deserves a git history.
     pub(crate) fn auto_commit(&self) -> bool {
-        if std::env::var("GBANDIT_AGENT").is_ok() {
-            return true;
-        }
-        self.local_dev.auto_commit
+        crate::auth_session::runs_as_agent() || self.local_dev.auto_commit
     }
 }
 
@@ -95,30 +92,21 @@ pub(crate) fn resolve_project(cli_project: Option<String>) -> Result<String> {
     Ok(read_gbandit_jsonc()?.project)
 }
 
-/// Like `resolve_project` but returns the full config. When `--project`
-/// is passed without gbandit.jsonc we synthesise defaults so deploys can
-/// run from outside a checked-in workspace.
+/// The project's gbandit.jsonc, with `--project` naming a different project
+/// when given. The platform reads the same file from the upload, so a deploy
+/// without one cannot work.
 pub(crate) fn load_project_config(cli_project: Option<String>) -> Result<ProjectConfig> {
-    match cli_project {
-        Some(project) => match read_gbandit_jsonc() {
-            Ok(mut cfg) => {
-                cfg.project = project;
-                Ok(cfg)
-            }
-            Err(_) => Ok(ProjectConfig {
-                project,
-                title: None,
-                local_dev: LocalDevConfig::default(),
-            }),
-        },
-        None => read_gbandit_jsonc(),
+    let mut config = read_gbandit_jsonc()?;
+    if let Some(project) = cli_project {
+        config.project = project;
     }
+    Ok(config)
 }
 
 fn read_gbandit_jsonc() -> Result<ProjectConfig> {
     let path = PathBuf::from("gbandit.jsonc");
     if !path.is_file() {
-        bail!("no --project flag and no gbandit.jsonc found in the current directory");
+        bail!("no gbandit.jsonc found in the current directory");
     }
     let text = fs::read_to_string(&path).context("failed to read gbandit.jsonc")?;
     parse_config(&text)

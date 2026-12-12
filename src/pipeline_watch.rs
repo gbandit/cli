@@ -6,6 +6,7 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 
 use crate::http::{ApiError, parse_error};
+use crate::platform_client::PlatformClient;
 use crate::printer::Printer;
 
 #[derive(Debug, Deserialize, Clone)]
@@ -69,73 +70,71 @@ enum StreamOutcome {
     Disconnected,
 }
 
-/// Follow a run to its end. `label` names the run the way the user started
-/// it, "Deploy" or "Promotion", and heads every line that speaks about the
-/// run as a whole.
-pub(crate) async fn watch_pipeline(
-    printer: &Printer,
-    client: &reqwest::Client,
-    platform_api_origin: &str,
-    token: &str,
-    pipeline_run_id: i64,
-    label: &str,
-) -> Result<()> {
-    // The server's event stream is resumable (`?since=N`; each event carries its
-    // sequence as the SSE `id:`), so a dropped connection mid-build isn't fatal:
-    // reconnect from the last sequence we saw and carry on. The longest deploys
-    // (a from-scratch backend build) hold the stream open for minutes and are the
-    // most exposed to a transient drop. Only a run of reconnects that make no
-    // progress gives up.
-    const MAX_RECONNECTS: u32 = 10;
-    let mut buffers: StageLogBuffer = HashMap::new();
-    let mut log_clock: StageLogClock = HashMap::new();
-    let mut last_event_id: Option<i64> = None;
-    let mut failures: u32 = 0;
+impl PlatformClient {
+    /// Follow a run to its end. `label` names the run the way the user started
+    /// it, "Deploy" or "Promotion", and heads every line that speaks about the
+    /// run as a whole.
+    pub(crate) async fn watch_pipeline(
+        &self,
+        printer: &Printer,
+        pipeline_run_id: i64,
+        label: &str,
+    ) -> Result<()> {
+        // The server's event stream is resumable (`?since=N`; each event carries its
+        // sequence as the SSE `id:`), so a dropped connection mid-build isn't fatal:
+        // reconnect from the last sequence we saw and carry on. The longest deploys
+        // (a from-scratch backend build) hold the stream open for minutes and are the
+        // most exposed to a transient drop. Only a run of reconnects that make no
+        // progress gives up.
+        const MAX_RECONNECTS: u32 = 10;
+        let mut buffers: StageLogBuffer = HashMap::new();
+        let mut log_clock: StageLogClock = HashMap::new();
+        let mut last_event_id: Option<i64> = None;
+        let mut failures: u32 = 0;
 
-    loop {
-        let resume_from = last_event_id;
-        match stream_once(
-            printer,
-            client,
-            platform_api_origin,
-            token,
-            pipeline_run_id,
-            resume_from,
-            &mut buffers,
-            &mut log_clock,
-            &mut last_event_id,
-            label,
-        )
-        .await?
-        {
-            StreamOutcome::Terminal(result) => return result,
-            StreamOutcome::Disconnected => {
-                // Forward progress on the dropped connection earns a fresh
-                // reconnect budget; only a stall (repeated drops with nothing
-                // new) trips the limit.
-                if last_event_id != resume_from {
-                    failures = 0;
-                }
-                failures += 1;
-                if failures > MAX_RECONNECTS {
-                    bail!(
-                        "lost connection to the {lower} event stream after {MAX_RECONNECTS} reconnect attempts; \
-                         the {lower} may still be running. Check the project's Deployments page to see how it ended.",
-                        lower = label.to_lowercase(),
+        loop {
+            let resume_from = last_event_id;
+            match stream_once(
+                printer,
+                self,
+                pipeline_run_id,
+                resume_from,
+                &mut buffers,
+                &mut log_clock,
+                &mut last_event_id,
+                label,
+            )
+            .await?
+            {
+                StreamOutcome::Terminal(result) => return result,
+                StreamOutcome::Disconnected => {
+                    // Forward progress on the dropped connection earns a fresh
+                    // reconnect budget; only a stall (repeated drops with nothing
+                    // new) trips the limit.
+                    if last_event_id != resume_from {
+                        failures = 0;
+                    }
+                    failures += 1;
+                    if failures > MAX_RECONNECTS {
+                        bail!(
+                            "lost connection to the {lower} event stream after {MAX_RECONNECTS} reconnect attempts; \
+                             the {lower} may still be running. Check the project's Deployments page to see how it ended.",
+                            lower = label.to_lowercase(),
+                        );
+                    }
+                    printer.debug(
+                        "pipeline",
+                        None,
+                        &format!(
+                            "event stream dropped; reconnecting ({failures}/{MAX_RECONNECTS}) from sequence {}",
+                            resume_from.map_or_else(|| "start".to_string(), |s| s.to_string())
+                        ),
                     );
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        500 * u64::from(failures.min(6)),
+                    ))
+                    .await;
                 }
-                printer.debug(
-                    "pipeline",
-                    None,
-                    &format!(
-                        "event stream dropped; reconnecting ({failures}/{MAX_RECONNECTS}) from sequence {}",
-                        resume_from.map_or_else(|| "start".to_string(), |s| s.to_string())
-                    ),
-                );
-                tokio::time::sleep(std::time::Duration::from_millis(
-                    500 * u64::from(failures.min(6)),
-                ))
-                .await;
             }
         }
     }
@@ -149,9 +148,7 @@ pub(crate) async fn watch_pipeline(
 #[allow(clippy::too_many_arguments)]
 async fn stream_once(
     printer: &Printer,
-    client: &reqwest::Client,
-    platform_api_origin: &str,
-    token: &str,
+    client: &PlatformClient,
     pipeline_run_id: i64,
     since: Option<i64>,
     buffers: &mut StageLogBuffer,
@@ -159,17 +156,7 @@ async fn stream_once(
     last_event_id: &mut Option<i64>,
     label: &str,
 ) -> Result<StreamOutcome> {
-    let mut request = client
-        .get(format!(
-            "{platform_api_origin}/pipelines/{pipeline_run_id}/stream"
-        ))
-        .bearer_auth(token)
-        .header("accept", "text/event-stream");
-    if let Some(since) = since {
-        request = request.query(&[("since", since)]);
-    }
-
-    let response = match request.send().await {
+    let response = match client.pipeline_stream(pipeline_run_id, since).await {
         Ok(response) => response,
         // Couldn't open the connection — treat as a drop so the caller retries
         // under its reconnect budget rather than failing the whole deploy.
@@ -242,7 +229,7 @@ fn handle_sse_event(
                     }
                 }
                 if child.status.as_deref() == Some("failed") {
-                    dump_failed_stage(printer, buffers, label, None);
+                    dump_failed_stage(printer, buffers, label);
                 }
             }
             printer.status("pipeline", None, "status", Some(&snap.status));
@@ -319,14 +306,17 @@ fn handle_sse_event(
                             &format!("failed: {reason}"),
                             true,
                         );
-                        dump_failed_stage(printer, buffers, &stage, created_at);
+                        dump_failed_stage(printer, buffers, &stage);
                     }
                 }
-                "cancelled" => {
+                "cancelled" | "timed_out" => {
                     printer.print_event_line(
                         &stage,
                         created_at,
-                        &cancelled_line("cancelled", delta.event.detail.as_deref()),
+                        &stopped_line(
+                            &delta.event.kind.replace('_', " "),
+                            delta.event.detail.as_deref(),
+                        ),
                         true,
                     );
                 }
@@ -349,13 +339,11 @@ fn handle_sse_event(
                             Err(RunFailed(summary).into()),
                         )));
                     }
-                    "cancelled" => {
-                        return Ok(Some(StreamOutcome::Terminal(Err(RunFailed(
-                            cancelled_line(
-                                &format!("{label} cancelled"),
-                                delta.event.detail.as_deref(),
-                            ),
-                        )
+                    "cancelled" | "timed_out" => {
+                        return Ok(Some(StreamOutcome::Terminal(Err(RunFailed(stopped_line(
+                            &format!("{label} {}", delta.event.kind.replace('_', " ")),
+                            delta.event.detail.as_deref(),
+                        ))
                         .into()))));
                     }
                     _ => {}
@@ -387,12 +375,7 @@ fn replayed_log(log_clock: &mut StageLogClock, stage: &str, created_at: Option<&
 
 /// Print the buffered Debug log for a failed stage, with `--- log ---`
 /// markers so the failure seam stands out.
-fn dump_failed_stage(
-    printer: &Printer,
-    buffers: &mut StageLogBuffer,
-    stage: &str,
-    created_at: Option<&str>,
-) {
+fn dump_failed_stage(printer: &Printer, buffers: &mut StageLogBuffer, stage: &str) {
     let entries = buffers.remove(stage).unwrap_or_default();
     if entries.is_empty() && printer.verbose {
         return;
@@ -404,7 +387,6 @@ fn dump_failed_stage(
         }
     }
     println!("--- end {stage} log ---");
-    let _ = created_at;
 }
 
 /// The run reached a terminal state other than `succeeded`. Distinct from the
@@ -431,7 +413,9 @@ fn finish_terminal(
         Ok(())
     } else {
         Err(RunFailed(
-            error_summary.unwrap_or_else(|| format!("{} {status}", label.to_lowercase())),
+            error_summary.unwrap_or_else(|| {
+                format!("{} {}", label.to_lowercase(), status.replace('_', " "))
+            }),
         )
         .into())
     }
@@ -449,12 +433,15 @@ fn pipeline_stages(pipeline: &PipelineRun) -> Vec<(&str, PipelineChildStatus)> {
 }
 
 fn is_terminal_status(status: &str) -> bool {
-    matches!(status, "succeeded" | "failed" | "skipped" | "cancelled")
+    matches!(
+        status,
+        "succeeded" | "failed" | "cancelled" | "timed_out"
+    )
 }
 
 /// "Deploy cancelled. A project member cancelled it." The platform's reason
 /// is a sentence of its own; an old run may have none.
-fn cancelled_line(what: &str, reason: Option<&str>) -> String {
+fn stopped_line(what: &str, reason: Option<&str>) -> String {
     match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
         Some(reason) => format!("{what}. {reason}"),
         None => format!("{what}."),

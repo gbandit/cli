@@ -18,10 +18,6 @@ const TEMPLATE_REPO: &str = "https://github.com/gbandit/game-template";
 pub(crate) struct ScaffoldOptions<'a> {
     pub(crate) slug: &'a str,
     pub(crate) target: &'a Path,
-    /// When true, run `git init -b main` and an initial commit. The Pi
-    /// Agent pod sets this so the workspace PVC starts with a single
-    /// linear-history commit owned entirely by this project.
-    pub(crate) init_git: bool,
     /// Written as `title` in gbandit.jsonc when present, opting the project
     /// into deploy-managed titles. Agent scaffolds pass None so a deploy
     /// can't clobber a title set in the web UI.
@@ -62,28 +58,26 @@ pub(crate) fn scaffold_project(printer: &Printer, opts: ScaffoldOptions<'_>) -> 
     }
     set_page_title(opts.target, opts.page_title)?;
 
-    if opts.init_git {
-        printer.progress("Initializing git repo with initial commit...");
-        run_git_in(opts.target, &["init", "-b", "main"])?;
-        run_git_in(opts.target, &["add", "-A"])?;
-        // The template is ours, not the user's work. Authoring it as gbandit
-        // also means scaffolding works on a machine with no git identity and
-        // never asks for the user's signing key.
-        run_git_in(
-            opts.target,
-            &[
-                "-c",
-                "user.name=gbandit",
-                "-c",
-                "user.email=noreply@gbandit.com",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "-m",
-                "Initial commit from gbandit-game template",
-            ],
-        )?;
-    }
+    printer.progress("Initializing git repo with initial commit...");
+    run_git_in(opts.target, &["init", "-b", "main"])?;
+    run_git_in(opts.target, &["add", "-A"])?;
+    // The template is ours, not the user's work. Authoring it as gbandit
+    // also means scaffolding works on a machine with no git identity and
+    // never asks for the user's signing key.
+    run_git_in(
+        opts.target,
+        &[
+            "-c",
+            "user.name=gbandit",
+            "-c",
+            "user.email=noreply@gbandit.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Initial commit from gbandit-game template",
+        ],
+    )?;
 
     Ok(())
 }

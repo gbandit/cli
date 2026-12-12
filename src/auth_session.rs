@@ -21,7 +21,6 @@ pub(crate) struct StoredCredentials {
     email: Option<String>,
     name: Option<String>,
     /// Only stored for a guest, whose name is just "Guest".
-    #[serde(default)]
     username: Option<String>,
     /// A guest's deploys end with a link to claim them; an account's do not.
     is_guest: bool,
@@ -711,37 +710,12 @@ fn read_credentials_file(path: &Path) -> Result<StoredCredentials> {
                 .with_context(|| format!("failed to read credentials file {}", path.display()));
         }
     };
-    restrict_to_owner(path)?;
     serde_json::from_slice(&bytes).with_context(|| {
         format!(
             "credentials file {} is unreadable; run `gbandit login` to log in again",
             path.display()
         )
     })
-}
-
-/// Files written by older CLI versions got their mode from the umask, typically
-/// 0644. Tighten to 0600 on sight and say so, since the token was exposed.
-#[cfg(unix)]
-fn restrict_to_owner(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mut perms = fs::metadata(path)?.permissions();
-    if perms.mode() & 0o077 == 0 {
-        return Ok(());
-    }
-    perms.set_mode(0o600);
-    fs::set_permissions(path, perms)
-        .with_context(|| format!("failed to restrict permissions on {}", path.display()))?;
-    eprintln!(
-        "warning: {} was readable by other users on this machine; permissions tightened to 0600.",
-        path.display()
-    );
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn restrict_to_owner(_path: &Path) -> Result<()> {
-    Ok(())
 }
 
 fn credentials_path() -> Result<PathBuf> {
@@ -804,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn credentials_file_is_owner_only_and_a_loose_file_gets_repaired() {
+    fn credentials_file_is_owner_only() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir
             .path()
@@ -826,13 +800,6 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(entries, vec![path.file_name().unwrap()]);
-
-        // A file left by an older CLI with umask permissions is tightened on read.
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(
-            read_credentials_file(&path).unwrap().session_token,
-            "second"
-        );
         assert_eq!(mode(&path), 0o600);
     }
 }

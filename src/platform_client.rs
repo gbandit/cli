@@ -24,16 +24,24 @@ impl PlatformClient {
         })
     }
 
-    pub(crate) fn http(&self) -> &reqwest::Client {
-        &self.http
-    }
-
-    pub(crate) fn token(&self) -> &str {
-        &self.token
-    }
-
-    pub(crate) fn origin(&self) -> &str {
-        &self.origin
+    /// A run's event stream, resumed after sequence `since` when given.
+    pub(crate) async fn pipeline_stream(
+        &self,
+        pipeline_run_id: i64,
+        since: Option<i64>,
+    ) -> reqwest::Result<reqwest::Response> {
+        let mut request = self
+            .http
+            .get(format!(
+                "{}/pipelines/{pipeline_run_id}/stream",
+                self.origin
+            ))
+            .bearer_auth(&self.token)
+            .header("accept", "text/event-stream");
+        if let Some(since) = since {
+            request = request.query(&[("since", since)]);
+        }
+        request.send().await
     }
 
     pub(crate) async fn query_database(
@@ -343,7 +351,7 @@ impl PlatformClient {
         }
     }
 
-    pub(crate) async fn delete_project(&self, slug: &str) -> Result<ProjectDeleteOutcome> {
+    pub(crate) async fn delete_project(&self, slug: &str) -> Result<()> {
         let response = self
             .http
             .delete(format!("{}/projects/{slug}", self.origin))
@@ -353,8 +361,7 @@ impl PlatformClient {
             .context("failed to delete project")?;
 
         match response.status() {
-            StatusCode::ACCEPTED => Ok(ProjectDeleteOutcome::Started),
-            StatusCode::NOT_FOUND => bail!("project '{slug}' not found"),
+            StatusCode::ACCEPTED => Ok(()),
             _ => bail!(parse_error(response).await),
         }
     }
@@ -409,10 +416,6 @@ pub(crate) struct LogEntry {
 pub(crate) struct EnvVarsApiResponse {
     pub(crate) vars: BTreeMap<String, String>,
     pub(crate) system_vars: BTreeMap<String, String>,
-}
-
-pub(crate) enum ProjectDeleteOutcome {
-    Started,
 }
 
 #[derive(Debug, Deserialize)]

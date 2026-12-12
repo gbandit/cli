@@ -104,7 +104,6 @@ pub(crate) async fn run(
         ScaffoldOptions {
             slug: &slug,
             target: &target_path,
-            init_git: true,
             title: title.as_deref(),
             page_title: &page_title,
         },

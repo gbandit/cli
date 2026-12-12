@@ -5,7 +5,6 @@ use anyhow::Result;
 use crate::deploy_workflow::{confirm_database_removal_prompt, json_error_payload};
 use crate::game_profile_command::{ProjectTarget, fetch_project, publish_hint};
 use crate::http::{ApiError, problem_types};
-use crate::pipeline_watch::watch_pipeline;
 use crate::platform_client::{PlatformClient, PromotionStarted};
 use crate::printer::Printer;
 
@@ -76,15 +75,9 @@ async fn promote_inner(
     if !args.json {
         printer.progress(format!("Promoting project {project} to prod..."));
     }
-    watch_pipeline(
-        printer,
-        client.http(),
-        client.origin(),
-        client.token(),
-        started.pipeline_run_id,
-        "Promotion",
-    )
-    .await?;
+    client
+        .watch_pipeline(printer, started.pipeline_run_id, "Promotion")
+        .await?;
 
     if let Some(hint) = publish_hint(&fetch_project(&client, project).await?, target) {
         printer.progress(hint);

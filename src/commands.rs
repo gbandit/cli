@@ -7,7 +7,7 @@ use crate::cli::{Command, EnvAction, LogTarget, ProjectAction};
 use crate::config::{load_project_config, resolve_project};
 use crate::deploy_workflow::{DeployArgs, DeployWorkflow};
 use crate::game_profile_command::{self, ProjectTarget};
-use crate::platform_client::{PlatformClient, ProjectDeleteOutcome};
+use crate::platform_client::PlatformClient;
 use crate::printer::Printer;
 use crate::promote_workflow::{PromoteArgs, promote};
 use crate::query_table::QueryTable;
@@ -329,7 +329,7 @@ async fn env_delete(printer: &Printer, environment: &str, project: &str, key: &s
 
 async fn project_delete(printer: &Printer, slug: &str, skip_prompt: bool) -> Result<()> {
     if !skip_prompt {
-        // Friction at the presentation layer (ADR 0004 §7).
+        // Friction at the presentation layer (ADR 0007).
         printer.progress(format!(
             "About to permanently delete '{slug}': its deployments, databases, uploaded files, \
              the agent's workspace and chats, and the Git remote connection. This cannot be undone."
@@ -342,15 +342,11 @@ async fn project_delete(printer: &Printer, slug: &str, skip_prompt: bool) -> Res
     }
 
     let client = PlatformClient::from_saved_auth().await?;
-    match client.delete_project(slug).await? {
-        ProjectDeleteOutcome::Started => {
-            // ADR 0007: deletion is async. The project shows up as `deleting`
-            // in the UI / list endpoint until the background reconciler frees
-            // the slug.
-            printer.progress(format!(
-                "Deleting '{slug}'. The slug stays reserved until deletion finishes."
-            ));
-            Ok(())
-        }
-    }
+    client.delete_project(slug).await?;
+    // ADR 0007: deletion is async. The project shows up as `deleting` in the
+    // UI / list endpoint until the background reconciler frees the slug.
+    printer.progress(format!(
+        "Deleting '{slug}'. The slug stays reserved until deletion finishes."
+    ));
+    Ok(())
 }
