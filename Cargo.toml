@@ -1,6 +1,6 @@
 [package]
 name = "gbandit"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2024"
 repository = "https://github.com/gbandit/cli"
 
@@ -8,15 +8,15 @@ repository = "https://github.com/gbandit/cli"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4.5", features = ["derive"] }
-dirs = "6"
-reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream"] }
+dirs = "7"
+reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls-tls", "stream"] }
 flate2 = "1"
-zstd = "0.13"
+zstd = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 ignore = "0.4"
-jsonc-parser = { version = "0.26", features = ["serde"] }
+jsonc-parser = { version = "0.34", features = ["serde"] }
 tar = "0.4"
 tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
