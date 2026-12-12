@@ -113,7 +113,7 @@ impl ReleaseInstaller {
 }
 
 fn verify_sha256(bytes: &[u8], expected: &str, url: &str) -> Result<()> {
-    let actual = format!("{:x}", Sha256::digest(bytes));
+    let actual = hex::encode(Sha256::digest(bytes));
     if actual != expected {
         bail!("refusing to install: {url} has sha256 {actual}, but the platform pins {expected}");
     }
@@ -266,13 +266,13 @@ mod tests {
 
     #[test]
     fn an_archive_matching_the_pin_is_accepted() {
-        let sha = format!("{:x}", Sha256::digest(b"gbandit"));
+        let sha = hex::encode(Sha256::digest(b"gbandit"));
         assert!(verify_sha256(b"gbandit", &sha, "https://example.test/a").is_ok());
     }
 
     #[test]
     fn an_archive_differing_from_the_pin_is_refused() {
-        let sha = format!("{:x}", Sha256::digest(b"gbandit"));
+        let sha = hex::encode(Sha256::digest(b"gbandit"));
         let err = verify_sha256(b"swapped", &sha, "https://example.test/a").unwrap_err();
         assert!(err.to_string().contains("refusing to install"));
     }
