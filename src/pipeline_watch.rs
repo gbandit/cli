@@ -80,6 +80,30 @@ impl PlatformClient {
         pipeline_run_id: i64,
         label: &str,
     ) -> Result<()> {
+        // A deploy whose build machine the server took back goes on as a new
+        // run on the same upload; the run that stopped says which.
+        let mut pipeline_run_id = pipeline_run_id;
+        loop {
+            let result = self.follow_run(printer, pipeline_run_id, label).await;
+            if result.is_err()
+                && let Ok(Some(next)) = self.pipeline_continuation(pipeline_run_id).await
+            {
+                printer.progress(format!(
+                    "{label} goes on as pipeline run {next}."
+                ));
+                pipeline_run_id = next;
+                continue;
+            }
+            return result;
+        }
+    }
+
+    async fn follow_run(
+        &self,
+        printer: &Printer,
+        pipeline_run_id: i64,
+        label: &str,
+    ) -> Result<()> {
         // The server's event stream is resumable (`?since=N`; each event carries its
         // sequence as the SSE `id:`), so a dropped connection mid-build isn't fatal:
         // reconnect from the last sequence we saw and carry on. The longest deploys

@@ -44,6 +44,27 @@ impl PlatformClient {
         request.send().await
     }
 
+    /// The run a deploy went on as when the platform's server took its build
+    /// machine back before it finished.
+    pub(crate) async fn pipeline_continuation(&self, pipeline_run_id: i64) -> Result<Option<i64>> {
+        #[derive(Deserialize)]
+        struct Run {
+            #[serde(default)]
+            continued_as_run_id: Option<i64>,
+        }
+        let response = self
+            .http
+            .get(format!("{}/pipelines/{pipeline_run_id}", self.origin))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .context("failed to read the pipeline run")?;
+        let run: Run = parse_json(response)
+            .await
+            .context("failed to read the pipeline run")?;
+        Ok(run.continued_as_run_id)
+    }
+
     pub(crate) async fn query_database(
         &self,
         environment: &str,
