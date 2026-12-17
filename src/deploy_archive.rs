@@ -64,8 +64,7 @@ fn build_project_archive_in(root: &Path) -> Result<NamedTempFile> {
 }
 
 /// The files a deploy ships, relative to `root`. In a git repo that is git's
-/// answer, the same one the Pi Agent's Code tab and size limit read. Outside
-/// one, the same ignore rules read without git.
+/// answer. Outside one, the same ignore rules read without git.
 fn project_files(root: &Path) -> Result<Vec<PathBuf>> {
     if let Some(files) = git::project_files(root)? {
         return Ok(files.into_iter().map(PathBuf::from).collect());

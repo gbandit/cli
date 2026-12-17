@@ -1,4 +1,3 @@
-use std::cell::Cell;
 use std::fs;
 use std::io::IsTerminal;
 
@@ -9,7 +8,6 @@ use crate::config::ProjectConfig;
 use crate::deploy_archive::build_project_archive;
 use crate::git;
 use crate::http::{ApiError, problem_types};
-use crate::pipeline_watch::RunFailed;
 use crate::platform_client::{DeployPipeline, PlatformClient};
 use crate::printer::Printer;
 use crate::scaffold::title_from_slug;
@@ -33,8 +31,6 @@ struct PreparedDeploy {
     archive_bytes: Vec<u8>,
     commit_sha: Option<String>,
     deploy_message: Option<String>,
-    /// The auto-commit this deploy made, taken back off if the deploy fails.
-    auto_commit: Option<git::MadeCommit>,
 }
 
 /// How an attempt that did not fail ended.
@@ -43,27 +39,13 @@ enum Attempt {
     Detached,
 }
 
-/// What the deploy is known to have done, which decides what happens to its
-/// commit.
-enum Outcome {
-    Deployed,
-    NotDeployed,
-    /// A run was started but its end was not seen (`--detach`, or the event
-    /// stream was lost).
-    Unknown,
-}
-
 pub(crate) struct DeployWorkflow<'a> {
     printer: &'a Printer,
-    run_started: Cell<bool>,
 }
 
 impl<'a> DeployWorkflow<'a> {
     pub(crate) fn new(printer: &'a Printer) -> Self {
-        Self {
-            printer,
-            run_started: Cell::new(false),
-        }
+        Self { printer }
     }
 
     pub(crate) async fn deploy(&self, config: &ProjectConfig, args: &DeployArgs) -> Result<()> {
@@ -111,7 +93,7 @@ impl<'a> DeployWorkflow<'a> {
         // `database` field (409 database-removal-requires-confirmation). In an
         // interactive session, confirm and retry instead of making the user
         // rediscover the --confirm-database-removal flag. The retry re-uploads
-        // the already-built archive — no second commit or push.
+        // the already-built archive.
         if !args.confirm_database_removal
             && !args.json
             && std::io::stdin().is_terminal()
@@ -124,20 +106,7 @@ impl<'a> DeployWorkflow<'a> {
             result = self.deploy_attempt(&prepared, config, args, true).await;
         }
 
-        let outcome = match &result {
-            Ok(Attempt::Succeeded) => Outcome::Deployed,
-            Ok(Attempt::Detached) => Outcome::Unknown,
-            Err(err) if err.downcast_ref::<RunFailed>().is_some() => Outcome::NotDeployed,
-            Err(_) if self.run_started.get() => Outcome::Unknown,
-            Err(_) => Outcome::NotDeployed,
-        };
-        let settle = timing::start("settle");
-        if let Err(err) = self.settle_commit(&prepared, config, &outcome) {
-            self.printer.progress(format!("{err:#}"));
-        }
-        settle.end();
-
-        if matches!(outcome, Outcome::Deployed) {
+        if matches!(result, Ok(Attempt::Succeeded)) {
             let project = prepared
                 .client
                 .get_project(&config.project)
@@ -177,50 +146,6 @@ impl<'a> DeployWorkflow<'a> {
         result.map(|_| ())
     }
 
-    /// The deploy's commit follows its outcome: pushed once the deploy has
-    /// succeeded, taken back off when it is known not to have deployed, and
-    /// left local when the outcome is unknown, for the next deploy to push.
-    fn settle_commit(
-        &self,
-        prepared: &PreparedDeploy,
-        config: &ProjectConfig,
-        outcome: &Outcome,
-    ) -> Result<()> {
-        match outcome {
-            Outcome::Deployed => {
-                if prepared.commit_sha.is_none() {
-                    return Ok(());
-                }
-                if config.auto_commit() {
-                    push(self.printer)?;
-                }
-            }
-            Outcome::NotDeployed => {
-                let Some(commit) = &prepared.auto_commit else {
-                    return Ok(());
-                };
-                if git::undo_commit(commit)? {
-                    self.printer.progress(
-                        "Undid the auto-commit: your changes are back in the working tree, uncommitted.",
-                    );
-                } else {
-                    self.printer.progress(format!(
-                        "Left the auto-commit {} in place: the branch has moved past it since.",
-                        &commit.sha[..12]
-                    ));
-                }
-            }
-            Outcome::Unknown => {
-                if config.auto_commit() && prepared.commit_sha.is_some() && git::has_origin()? {
-                    self.printer.progress(
-                        "Not pushed to the linked remote yet: this deploy's outcome isn't known here. The next successful deploy pushes it.",
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// First-run guest intake: with no credentials at all, offer to create a
     /// guest interactively. Non-interactive runs never create accounts — one
     /// new owner per CI run is exactly the row growth we don't want.
@@ -241,8 +166,8 @@ impl<'a> DeployWorkflow<'a> {
         crate::auth_session::login_guest(self.printer).await
     }
 
-    /// One-time work: project existence/title sync, archive build and
-    /// auto-commit. Never repeated by the confirmation retry.
+    /// One-time work: project existence/title sync, archive build and the
+    /// commit label. Never repeated by the confirmation retry.
     async fn prepare(
         &self,
         client: PlatformClient,
@@ -250,9 +175,8 @@ impl<'a> DeployWorkflow<'a> {
         args: &DeployArgs,
     ) -> Result<PreparedDeploy> {
         // Ensure the platform project exists (and its title matches
-        // gbandit.jsonc) before any local side effects like the
-        // auto-commit — answering "n" to the create prompt must leave the
-        // working tree untouched.
+        // gbandit.jsonc) before the archive is built, so answering "n" to
+        // the create prompt costs nothing.
         let ensure_project = timing::start("ensure_project");
         self.ensure_project(&client, config, args.create, args.json)
             .await?;
@@ -263,18 +187,11 @@ impl<'a> DeployWorkflow<'a> {
         let archive_bytes = fs::read(archive.path())?;
         archive_phase.end();
 
-        // Committed after the archive is built, so nothing that can fail
-        // before the upload is left behind as a commit.
-        let commit_phase = timing::start("commit");
-        let commit = prepare_commit(self.printer, config.auto_commit(), args.message.as_deref())?;
-        commit_phase.end();
-
         Ok(PreparedDeploy {
             client,
             archive_bytes,
-            commit_sha: commit.sha,
-            deploy_message: commit.deploy_message,
-            auto_commit: commit.made,
+            commit_sha: clean_head_sha()?,
+            deploy_message: args.message.clone(),
         })
     }
 
@@ -288,7 +205,6 @@ impl<'a> DeployWorkflow<'a> {
         let upload = self
             .upload(prepared, config, confirm_database_removal)
             .await?;
-        self.run_started.set(true);
 
         if args.json {
             println!("{}", serde_json::to_string(&upload)?);
@@ -453,105 +369,12 @@ pub(crate) fn json_error_payload(err: &anyhow::Error) -> String {
     serde_json::json!({ "status": "error", "error": error }).to_string()
 }
 
-/// Pushes a deployed commit to the linked remote (ADR 0005). The deploy has
-/// already happened, so a rejected push is something to fix, not a failure.
-fn push(printer: &Printer) -> Result<()> {
-    if !git::has_origin()? {
-        return Ok(());
+/// HEAD's sha when the working tree is clean, so the deploy is labelled with
+/// the commit it uploads. A dirty tree, or no repository, uploads something
+/// that is no commit at all, and the deploy goes without a sha.
+fn clean_head_sha() -> Result<Option<String>> {
+    if !git::in_repo()? || !git::is_clean().unwrap_or(false) {
+        return Ok(None);
     }
-    printer.progress("Pushing to linked remote...");
-    match git::push_main()? {
-        git::PushOutcome::Ok => printer.progress("Push succeeded."),
-        git::PushOutcome::NoRemote => {}
-        git::PushOutcome::NonFastForward { detail } => printer.progress(format!(
-            "Deployed, but the remote has commits this repo doesn't, so the push was rejected. \
-             Run `git pull --rebase` (in the Pi Agent: the pull-and-merge skill) and deploy again.\n\n{detail}"
-        )),
-        git::PushOutcome::Network { detail } => printer.progress(format!(
-            "Deployed, but the push failed because the network is unreachable. The next successful deploy pushes this commit.\n\n{detail}"
-        )),
-        git::PushOutcome::Auth { detail } => printer.progress(format!(
-            "Deployed, but the push was refused. Reconnect the remote in the project's Settings \
-             or fix your local git credentials. The next successful deploy pushes this commit.\n\n{detail}"
-        )),
-    }
-    Ok(())
-}
-
-/// The deploy's commit, as `prepare_commit` left it.
-struct DeployCommit {
-    /// The deploy's label in the history; nothing decides anything from it,
-    /// so it is only sent when HEAD is what gets uploaded.
-    sha: Option<String>,
-    deploy_message: Option<String>,
-    made: Option<git::MadeCommit>,
-}
-
-/// - auto_commit=true, dirty: commit, and send that commit.
-/// - auto_commit=true, clean: send HEAD (no empty commit).
-/// - auto_commit=false, dirty: no SHA, the upload is not any commit.
-/// - auto_commit=false, clean: send HEAD; the deploy never pushes.
-fn prepare_commit(
-    printer: &Printer,
-    auto_commit: bool,
-    message: Option<&str>,
-) -> Result<DeployCommit> {
-    let deploy_message = message.map(str::to_string);
-    let commit_message = message
-        .map(str::to_string)
-        .unwrap_or_else(|| "gbandit deploy".to_string());
-    let uncommitted = |deploy_message| DeployCommit {
-        sha: None,
-        deploy_message,
-        made: None,
-    };
-
-    if !git::in_repo()? {
-        if !auto_commit {
-            return Ok(uncommitted(deploy_message));
-        }
-        bail!(
-            "auto-commit needs a git repository and this directory is not one; \
-             run `git init`, or set local_dev.auto_commit to false in gbandit.jsonc \
-             to deploy without committing"
-        );
-    }
-
-    let clean = match git::is_clean() {
-        Ok(value) => value,
-        Err(err) => {
-            if !auto_commit {
-                return Ok(uncommitted(deploy_message));
-            }
-            return Err(err);
-        }
-    };
-
-    if !auto_commit && !clean {
-        printer.progress(
-            "Deploying uncommitted changes. They aren't pushed, so the Pi Agent won't see them until you commit and push.",
-        );
-        return Ok(uncommitted(deploy_message));
-    }
-
-    if auto_commit && !clean {
-        printer.progress("Auto-committing working tree...");
-        let identity = if git::has_identity()? {
-            None
-        } else {
-            Some(crate::auth_session::git_identity()?)
-        };
-        let made = git::commit_all(&commit_message, identity.as_ref())?;
-        return Ok(DeployCommit {
-            sha: Some(made.sha.clone()),
-            deploy_message,
-            made: Some(made),
-        });
-    }
-
-    Ok(DeployCommit {
-        sha: git::head_sha()?,
-        deploy_message,
-        made: None,
-    })
+    git::head_sha()
 }

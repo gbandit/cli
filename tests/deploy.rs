@@ -1,5 +1,6 @@
 //! `gbandit deploy` run as the real binary against a fake platform-api and
-//! auth-service, in a git repo with a local remote. The fake answers in ways
+//! auth-service, in a git repo with a local remote the deploy must never push
+//! to. The fake answers in ways
 //! the real platform rarely does on cue: refusals worth retrying, CRLF line
 //! endings, characters split between network chunks, and event streams that
 //! drop mid-run.
@@ -23,9 +24,11 @@ const PROJECT: &str = "space-shooter";
 const DEV_URL: &str = "https://dev-space-shooter.gbandit.test";
 
 #[tokio::test]
-async fn a_deploy_survives_a_refused_upload_and_a_dropped_stream_then_pushes_its_commit() {
+async fn a_deploy_survives_a_refused_upload_and_a_dropped_stream_and_is_labelled_with_head() {
     let repo = Repo::new();
+    let pushed = repo.remote_head();
     repo.write("game.js", "let score = 1;");
+    repo.git(&["commit", "-qam", "second"]);
     let platform = FakePlatform::start(Script {
         title: "Old Title",
         refusals_before_accepting: 1,
@@ -59,9 +62,7 @@ async fn a_deploy_survives_a_refused_upload_and_a_dropped_stream_then_pushes_its
     );
     for line in [
         "Updated project title to \"Space Shooter\".",
-        "Auto-committing working tree...",
         "Deploy succeeded.",
-        "Push succeeded.",
         &format!("Live at {DEV_URL}"),
     ] {
         assert!(stdout.contains(line), "missing {line:?} in\n{stdout}");
@@ -79,7 +80,7 @@ async fn a_deploy_survives_a_refused_upload_and_a_dropped_stream_then_pushes_its
     assert_eq!(refused.submission_id, accepted.submission_id);
     let head = repo.git(&["rev-parse", "HEAD"]);
     assert_eq!(accepted.commit_sha.as_deref(), Some(head.as_str()));
-    assert_eq!(repo.remote_head(), head);
+    assert_eq!(repo.remote_head(), pushed);
     assert_eq!(accepted.bundle[0], "gbandit.jsonc");
     assert!(
         accepted.bundle.contains(&"game.js".to_string()),
@@ -90,7 +91,7 @@ async fn a_deploy_survives_a_refused_upload_and_a_dropped_stream_then_pushes_its
 }
 
 #[tokio::test]
-async fn a_failed_deploy_shows_the_failed_stage_log_and_takes_back_its_commit() {
+async fn a_failed_deploy_of_a_dirty_tree_shows_the_failed_stage_log_and_leaves_git_alone() {
     let repo = Repo::new();
     let before = repo.git(&["rev-parse", "HEAD"]);
     repo.write("game.js", "let score = ;");
@@ -151,12 +152,13 @@ async fn a_failed_deploy_shows_the_failed_stage_log_and_takes_back_its_commit() 
         ),
         "{stdout}"
     );
-    assert!(stdout.contains("Undid the auto-commit"), "{stdout}");
     assert!(stderr.contains("The backend build failed."), "{stderr}");
 
     let seen = platform.seen();
     assert!(seen.titles.is_empty());
     assert_eq!(seen.stream_since, [None, Some(1)]);
+    assert_eq!(seen.uploads.len(), 1);
+    assert_eq!(seen.uploads[0].commit_sha, None);
     assert_eq!(repo.git(&["rev-parse", "HEAD"]), before);
     assert_eq!(repo.remote_head(), before);
     assert_eq!(repo.git(&["status", "--porcelain"]), "M game.js");
@@ -201,7 +203,7 @@ fn describe(output: &Output) -> String {
     )
 }
 
-/// A project repo with auto-commit on, its first commit pushed to a bare
+/// A project repo with its first commit pushed to a bare
 /// remote, and a home of its own so no real login or git config leaks in.
 struct Repo {
     dir: tempfile::TempDir,
@@ -226,7 +228,7 @@ impl Repo {
         repo.write(
             "gbandit.jsonc",
             &format!(
-                r#"{{ "project": "{PROJECT}", "title": "Space Shooter", "local_dev": {{ "auto_commit": true }} }}"#
+                r#"{{ "project": "{PROJECT}", "title": "Space Shooter" }}"#
             ),
         );
         repo.write("game.js", "let score = 0;");

@@ -181,10 +181,7 @@ impl ApiError {
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let message = self.message();
-        // An agent's identity is its pod's, which `gbandit login` can't change.
-        if self.status == reqwest::StatusCode::UNAUTHORIZED.as_u16()
-            && !crate::auth_session::runs_as_agent()
-        {
+        if self.status == reqwest::StatusCode::UNAUTHORIZED.as_u16() {
             write!(
                 f,
                 "{}. Run `gbandit login` to log in again.",

@@ -13,43 +13,10 @@ pub(crate) struct ProjectConfig {
     pub(crate) project: String,
     /// Display title. When present, deploy keeps the platform title in sync
     /// with this field (and uses it when first creating the project). Absent
-    /// = deploy leaves the platform title alone; agent scaffolds omit it so
-    /// a deploy can't clobber a title set in the web UI.
+    /// = deploy leaves the platform title alone, so a title set in the web
+    /// UI stays.
     #[serde(default)]
     pub(crate) title: Option<String>,
-    #[serde(default)]
-    local_dev: LocalDevConfig,
-}
-
-impl ProjectConfig {
-    /// Local developer preference only. The Pi Agent runs without this config
-    /// and always auto-commits: agent-written code deserves a git history.
-    pub(crate) fn auto_commit(&self) -> bool {
-        crate::auth_session::runs_as_agent() || self.local_dev.auto_commit
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct LocalDevConfig {
-    /// When true, `deploy` auto-commits a dirty tree and pushes it to the
-    /// linked remote once the deploy has succeeded. False (default): the
-    /// CLI never touches git — no commits, no push; you sync the remote
-    /// yourself. The default is false so deploying a pre-existing repo never
-    /// commits or pushes to someone's real remote unasked.
-    #[serde(default = "default_auto_commit")]
-    auto_commit: bool,
-}
-
-impl Default for LocalDevConfig {
-    fn default() -> Self {
-        Self {
-            auto_commit: default_auto_commit(),
-        }
-    }
-}
-
-fn default_auto_commit() -> bool {
-    false
 }
 
 /// Env vars are dev overrides (set by the gbandit-dev alias); defaults point at prod.
@@ -136,20 +103,17 @@ mod tests {
                 "title": "My Game",
                 "frontend": { "dockerfile": "frontend/Dockerfile", "context": "frontend" },
                 "backend": { "dockerfile": "backend/Dockerfile", "context": "backend", "volume": { "sqlite": true } },
-                "local_dev": { "auto_commit": true },
             }"#,
         )
         .unwrap();
         assert_eq!(cfg.project, "my-game");
         assert_eq!(cfg.title.as_deref(), Some("My Game"));
-        assert!(cfg.auto_commit());
     }
 
     #[test]
-    fn minimal_config_defaults_auto_commit_off() {
+    fn minimal_config_has_no_title() {
         let cfg = parse_config(r#"{ "project": "p" }"#).unwrap();
         assert_eq!(cfg.project, "p");
         assert_eq!(cfg.title, None);
-        assert!(!cfg.local_dev.auto_commit);
     }
 }

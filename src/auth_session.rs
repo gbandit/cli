@@ -71,11 +71,6 @@ struct AccessTokenResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct AgentTokensResponse {
-    cli_token: AccessTokenResponse,
-}
-
-#[derive(Debug, Deserialize)]
 struct CliLoginPollCompleteResponse {
     session_token: String,
     session_expires_at: String,
@@ -105,7 +100,7 @@ pub(crate) struct CliAuth {
 
 /// `gbandit login`. In a terminal it waits for the browser, and stopping the
 /// wait abandons the login: the device code dies with the process. Without
-/// one, nobody can sit in that wait (an agent hands the link to its user), so
+/// one, nobody can sit in that wait (a coding agent hands the link to its user), so
 /// the request is kept on disk and the next command collects the session once
 /// it is approved.
 pub(crate) async fn login(printer: &Printer) -> Result<()> {
@@ -170,7 +165,7 @@ pub(crate) async fn login_poll(printer: &Printer) -> Result<()> {
 /// have no person at a browser, and when the auth server cannot be reached,
 /// since the deploy itself has already succeeded.
 pub(crate) async fn claim_link(redirect: &str) -> Option<String> {
-    if workload_token_file().is_some() || std::env::var("GBANDIT_SESSION_TOKEN").is_ok() {
+    if std::env::var("GBANDIT_SESSION_TOKEN").is_ok() {
         return None;
     }
     let credentials = load_credentials().ok()?;
@@ -406,21 +401,10 @@ fn session_cookie_value(response: &reqwest::Response) -> Option<String> {
         })
 }
 
-/// True when a deploy can authenticate without creating anything: a workload
-/// identity, an env-provided session or a stored credentials file.
+/// True when a deploy can authenticate without creating anything: an
+/// env-provided session or a stored credentials file.
 pub(crate) fn has_credentials() -> bool {
-    workload_token_file().is_some() || load_credentials().is_ok()
-}
-
-/// The git identity for a deploy's auto-commit when git has none configured:
-/// the gbandit account's name and a noreply address, so a repo pushed to a
-/// public remote never carries the account's real email.
-pub(crate) fn git_identity() -> Result<crate::git::Identity> {
-    let credentials = load_credentials()?;
-    Ok(crate::git::Identity {
-        name: credentials.name.unwrap_or_else(|| "gbandit".to_string()),
-        email: format!("{}@users.noreply.gbandit.com", credentials.user_id),
-    })
+    load_credentials().is_ok()
 }
 
 pub(crate) async fn whoami(printer: &Printer) -> Result<()> {
@@ -539,16 +523,9 @@ fn session_rejected_message(credentials: &StoredCredentials) -> String {
     }
 }
 
-/// Inside a Pi Agent pod the CLI has a workload identity and exchanges it for
-/// a fresh access token on every run; otherwise it loads disk credentials and
-/// mints one from the stored session.
+/// Loads the stored credentials and mints a fresh access token from the
+/// session.
 pub(crate) async fn load_auth() -> Result<CliAuth> {
-    if let Some(token_file) = workload_token_file() {
-        return Ok(CliAuth {
-            token: workload_access_token(&token_file).await?,
-            platform_api_origin: platform_api_origin(),
-        });
-    }
     // A login waits only minutes and may be all the CLI has, so it is
     // collected up front. Approving a claim folds this guest away, which is
     // what ends its session, so a claim is only asked about once the session
@@ -577,41 +554,6 @@ pub(crate) async fn load_auth() -> Result<CliAuth> {
         token,
         platform_api_origin: credentials.platform_api_origin,
     })
-}
-
-/// The projected Kubernetes ServiceAccount token platform-api mounts into
-/// every Pi Agent pod. Set means "this is an agent"; a human's shell never
-/// has it.
-fn workload_token_file() -> Option<PathBuf> {
-    std::env::var_os("GBANDIT_WORKLOAD_TOKEN_FILE")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-pub(crate) fn runs_as_agent() -> bool {
-    workload_token_file().is_some()
-}
-
-/// auth-service asks the API server to vouch for the token, checks the agent's
-/// user and project, and answers with tokens that live minutes. kubelet keeps
-/// the file itself fresh, so there is nothing to cache here.
-async fn workload_access_token(token_file: &Path) -> Result<String> {
-    let workload_token = fs::read_to_string(token_file).with_context(|| {
-        format!(
-            "failed to read workload identity token {}",
-            token_file.display()
-        )
-    })?;
-    let response = http_client()
-        .post(format!("{}/api/agent/session-tokens", auth_origin()))
-        .bearer_auth(workload_token.trim())
-        .send()
-        .await
-        .context("failed to exchange workload identity for an access token")?;
-    let tokens: AgentTokensResponse = parse_json(response)
-        .await
-        .context("auth-service refused this pod's workload identity")?;
-    Ok(tokens.cli_token.access_token)
 }
 
 fn save_credentials(credentials: &StoredCredentials) -> Result<()> {
@@ -678,7 +620,7 @@ fn load_credentials() -> Result<StoredCredentials> {
     // validates the session token against its DB on every `/api/cli/token`
     // call, so a bogus token here just produces a 401 — there's no
     // local-only auth check to spoof. Used by the e2e journey suite and
-    // any future non-interactive deploy paths (CI, Pi Agent).
+    // any future non-interactive deploy paths like CI.
     if let Ok(session_token) = std::env::var("GBANDIT_SESSION_TOKEN")
         && let Ok(user_id) = std::env::var("GBANDIT_USER_ID")
     {

@@ -16,7 +16,6 @@ pub(crate) async fn run(
     printer: &Printer,
     name: Option<String>,
     title: Option<String>,
-    target: Option<String>,
 ) -> Result<()> {
     let interactive = std::io::stdin().is_terminal();
     let stdin = std::io::stdin();
@@ -47,9 +46,9 @@ pub(crate) async fn run(
     }
 
     // `title` in gbandit.jsonc is opt-in for deploy-managed titles: it is
-    // written only when the user provided or confirmed one. Non-interactive
-    // scaffolds (the Pi Agent entrypoint) omit it so a later deploy can't
-    // clobber a title set in the web UI.
+    // written only when the user provided or confirmed one. A non-interactive
+    // scaffold without --title omits it, and deploys then leave the title
+    // set in the web UI alone.
     let (slug, title, existing_title) = if let Some(slug) = named_slug {
         let existing_title = check_named_slug(printer, availability_client.as_ref(), &slug).await?;
         let title = match title {
@@ -82,17 +81,17 @@ pub(crate) async fn run(
         .await?;
         (slug, Some(title), None)
     };
-    // The Pi Agent scaffolds a project that already exists, whose title the
-    // web UI owns: it reaches the page, but not gbandit.jsonc.
+    // Without a title of its own, a project that already exists shows the
+    // web UI's title on the page, but it stays out of gbandit.jsonc.
     let page_title = title
         .clone()
         .or(existing_title)
         .unwrap_or_else(|| scaffold::title_from_slug(&slug));
 
-    let target_path: PathBuf = match target {
-        Some(t) => PathBuf::from(t),
-        None if in_place => PathBuf::from("."),
-        None => PathBuf::from(&slug),
+    let target_path = if in_place {
+        PathBuf::from(".")
+    } else {
+        PathBuf::from(&slug)
     };
 
     printer.progress(format!(
@@ -109,7 +108,7 @@ pub(crate) async fn run(
         },
     )?;
 
-    if target_path == PathBuf::from(".") {
+    if in_place {
         printer.progress(
             "Done. Run `gbandit deploy` to ship it. The first deploy creates the project on the platform.",
         );
@@ -119,11 +118,6 @@ pub(crate) async fn run(
             target_path.display()
         ));
     }
-    printer.progress(
-        "To work on this game with the Pi Agent later, link a git remote in the \
-         project's Settings after the first deploy. Without one the agent starts \
-         from a fresh template.",
-    );
     Ok(())
 }
 

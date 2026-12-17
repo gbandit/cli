@@ -134,11 +134,7 @@ pub(crate) async fn run(command: Command, printer: &Printer) -> Result<()> {
             }
             ProjectAction::Delete { slug, yes } => project_delete(printer, &slug, yes).await,
         },
-        Command::Scaffold {
-            name,
-            title,
-            target,
-        } => scaffold_command::run(printer, name, title, target).await,
+        Command::Scaffold { name, title } => scaffold_command::run(printer, name, title).await,
         Command::Docs { page, full } => docs(page.as_deref(), full).await,
         Command::Logout => auth_session::logout(printer).await,
     }
@@ -331,8 +327,8 @@ async fn project_delete(printer: &Printer, slug: &str, skip_prompt: bool) -> Res
     if !skip_prompt {
         // Friction at the presentation layer (ADR 0007).
         printer.progress(format!(
-            "About to permanently delete '{slug}': its deployments, databases, uploaded files, \
-             the agent's workspace and chats, and the Git remote connection. This cannot be undone."
+            "About to permanently delete '{slug}': its deployments, databases, uploaded files \
+             and environment variables. This cannot be undone."
         ));
         crate::printer::confirm_typed(
             &format!("Type the slug ({slug}) to confirm: "),

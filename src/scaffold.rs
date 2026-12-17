@@ -1,9 +1,5 @@
 //! Materialise a fresh project workspace from the gbandit-game template.
-//!
-//! Backs `gbandit scaffold` for both humans (interactive) and the Pi Agent
-//! entrypoint (non-interactive, via --target). Owning the
-//! clone+substitute+gbandit.jsonc+initial-commit flow in one place lets the
-//! agent image stop shelling out to git/sed for the same job.
+//! Backs `gbandit scaffold`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,8 +15,7 @@ pub(crate) struct ScaffoldOptions<'a> {
     pub(crate) slug: &'a str,
     pub(crate) target: &'a Path,
     /// Written as `title` in gbandit.jsonc when present, opting the project
-    /// into deploy-managed titles. Agent scaffolds pass None so a deploy
-    /// can't clobber a title set in the web UI.
+    /// into deploy-managed titles. None leaves the title to the web UI.
     pub(crate) title: Option<&'a str>,
     /// Shown in the browser tab and on the game's home page.
     pub(crate) page_title: &'a str,
@@ -84,9 +79,7 @@ pub(crate) fn scaffold_project(printer: &Printer, opts: ScaffoldOptions<'_>) -> 
 
 /// Puts the template's files into `target`: copied from
 /// `GBANDIT_GAME_TEMPLATE_DIR` when set, otherwise cloned from the public
-/// mirror. The Pi Agent image carries
-/// the template from the commit it was built from, so its first boot neither
-/// waits on GitHub nor fails without it.
+/// mirror. The e2e suite sets it to test the template from the same commit.
 fn materialise_template(printer: &Printer, target: &Path) -> Result<()> {
     if let Ok(template_dir) = std::env::var("GBANDIT_GAME_TEMPLATE_DIR") {
         printer.progress(format!("Copying template from {template_dir}..."));
@@ -104,8 +97,8 @@ fn materialise_template(printer: &Printer, target: &Path) -> Result<()> {
     ])?;
 
     // Throw away the template's shallow history so the new workspace owns
-    // its own linear git history. Carrying the template's graft boundary
-    // into the workspace breaks future `git push` to a user-linked remote.
+    // its own git history. A shallow clone's graft boundary would break a
+    // later `git push` to the user's own remote.
     let template_git_dir = clone_dst.join(".git");
     if template_git_dir.exists() {
         fs::remove_dir_all(&template_git_dir).with_context(|| {
@@ -174,18 +167,10 @@ pub(crate) fn slugify(title: &str) -> String {
     out
 }
 
-/// `lost+found` doesn't count. Scaffolding into the root of a freshly
-/// formatted volume is the Pi Agent's normal first boot, and every ext4
-/// filesystem is born with that directory — the agent's own emptiness check in
-/// `apps/pi-agent/entrypoint.sh` skips it for the same reason.
 fn is_empty_dir(path: &Path) -> Result<bool> {
     let mut iter =
         fs::read_dir(path).with_context(|| format!("failed to read dir {}", path.display()))?;
-    Ok(!iter.any(|entry| {
-        entry
-            .map(|entry| entry.file_name() != "lost+found")
-            .unwrap_or(true)
-    }))
+    Ok(iter.next().is_none())
 }
 
 fn copy_dir_contents(src: &Path, dst: &Path) -> Result<()> {

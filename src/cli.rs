@@ -52,8 +52,7 @@ pub(crate) enum Command {
         /// Project slug (default: from gbandit.jsonc).
         #[arg(long)]
         project: Option<String>,
-        /// Label for this deploy in the history, and the commit message when
-        /// auto-commit commits.
+        /// Label for this deploy in the history.
         #[arg(short, long)]
         message: Option<String>,
         /// Create the project on the platform without asking when it does
@@ -66,8 +65,6 @@ pub(crate) enum Command {
         #[arg(long)]
         confirm_database_removal: bool,
         /// Return after starting the deployment instead of waiting for completion.
-        /// An auto-commit is then kept but not pushed; the next deploy that
-        /// succeeds pushes it.
         #[arg(long)]
         detach: bool,
         /// Emit stable machine-readable JSON on stdout.
@@ -162,10 +159,6 @@ pub(crate) enum Command {
         /// sets the platform title from it. Asked for if omitted.
         #[arg(long)]
         title: Option<String>,
-        /// Scaffold into this directory instead of ./<name>/. Used by the
-        /// Pi Agent entrypoint.
-        #[arg(long, hide = true)]
-        target: Option<String>,
     },
     /// Print the platform docs.
     ///
