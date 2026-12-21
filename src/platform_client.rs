@@ -6,7 +6,7 @@ use reqwest::multipart::Form;
 use serde::{Deserialize, Serialize};
 
 use crate::auth_session::load_auth;
-use crate::http::{http_client, parse_error, parse_json};
+use crate::http::{http_client, parse_error, parse_json, send_with_retry};
 
 pub(crate) struct PlatformClient {
     http: reqwest::Client,
@@ -106,11 +106,9 @@ impl PlatformClient {
         parse_json(response).await.with_context(context)
     }
 
-    /// POST with three attempts over transport failures and refusals the
-    /// platform marks retryable. A refusal comes back as its `ApiError`, so
-    /// only a success is returned as a response. `body` is applied per attempt
-    /// rather than once, because a multipart body is consumed by the attempt
-    /// that sends it and has to be rebuilt.
+    /// POST, sent again over transport failures and refusals the platform
+    /// marks retryable (see [`send_with_retry`]). A refusal comes back as its
+    /// `ApiError`, so only a success is returned as a response.
     ///
     /// Retrying is only safe because every caller carries an idempotency key:
     /// the platform attaches a repeat of the same SubmissionId to the run the
@@ -119,23 +117,7 @@ impl PlatformClient {
     where
         F: Fn(reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder>,
     {
-        const ATTEMPTS: u64 = 3;
-        for attempt in 1..=ATTEMPTS {
-            let request = body(self.http.post(url).bearer_auth(&self.token))?;
-            match request.send().await {
-                Ok(response) if response.status().is_success() => return Ok(response),
-                Ok(response) => {
-                    let error = parse_error(response).await;
-                    if !error.retryable || attempt == ATTEMPTS {
-                        return Err(error.into());
-                    }
-                }
-                Err(error) if attempt == ATTEMPTS => return Err(error.into()),
-                Err(_) => {}
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(250 * attempt)).await;
-        }
-        unreachable!("the last attempt always returns")
+        Ok(send_with_retry(|| body(self.http.post(url).bearer_auth(&self.token))).await??)
     }
 
     /// Both sources come from the same store, so one call shape serves both.

@@ -24,6 +24,39 @@ pub(crate) fn http_client() -> reqwest::Client {
         .expect("reqwest client must build with static headers")
 }
 
+/// How long a request the platform could not serve is sent again: a restart
+/// of the platform's database or of one of its services takes about half a
+/// minute.
+const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Sends the request `build` makes until it is answered with a success or a
+/// refusal the platform does not mark retryable, or until `RETRY_FOR` has
+/// passed since the first try. Transport failures go again too. Only for
+/// requests that are safe to repeat. `build` runs per attempt, since a
+/// multipart body is consumed by the attempt that sends it.
+pub(crate) async fn send_with_retry(
+    build: impl Fn() -> Result<reqwest::RequestBuilder>,
+) -> Result<std::result::Result<reqwest::Response, ApiError>> {
+    let deadline = tokio::time::Instant::now() + RETRY_FOR;
+    let mut delay = std::time::Duration::from_millis(250);
+    loop {
+        let retry_left = tokio::time::Instant::now() + delay < deadline;
+        match build()?.send().await {
+            Ok(response) if response.status().is_success() => return Ok(Ok(response)),
+            Ok(response) => {
+                let error = parse_error(response).await;
+                if !error.retryable || !retry_left {
+                    return Ok(Err(error));
+                }
+            }
+            Err(error) if !retry_left => return Err(error.into()),
+            Err(_) => {}
+        }
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(std::time::Duration::from_secs(5));
+    }
+}
+
 /// Where the platform's problem types live; each one is an anchor on that page.
 const PROBLEM_TYPE_BASE: &str = "https://docs.gbandit.com/errors#";
 

@@ -8,7 +8,7 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{auth_origin, platform_api_origin};
-use crate::http::{ApiError, http_client, parse_error, parse_json, problem_types};
+use crate::http::{ApiError, http_client, parse_error, parse_json, problem_types, send_with_retry};
 use crate::printer::Printer;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -494,17 +494,22 @@ async fn cli_access_token(
     credentials: &StoredCredentials,
 ) -> Result<std::result::Result<String, ApiError>> {
     let client = http_client();
-    let response = client
-        .post(format!("{}/api/cli/token", credentials.auth_origin))
-        .json(&serde_json::json!({
-            "session_token": credentials.session_token,
-        }))
-        .send()
-        .await
-        .context("failed to mint platform access token")?;
-    if response.status() == StatusCode::UNAUTHORIZED {
-        return Ok(Err(parse_error(response).await));
-    }
+    // Every command starts here, so it waits out a platform that is briefly
+    // away rather than failing the command.
+    let response = send_with_retry(|| {
+        Ok(client
+            .post(format!("{}/api/cli/token", credentials.auth_origin))
+            .json(&serde_json::json!({
+                "session_token": credentials.session_token,
+            })))
+    })
+    .await
+    .context("failed to mint platform access token")?;
+    let response = match response {
+        Ok(response) => response,
+        Err(error) if error.status == StatusCode::UNAUTHORIZED => return Ok(Err(error)),
+        Err(error) => return Err(anyhow::Error::from(error).context("failed to mint platform access token")),
+    };
     let token: AccessTokenResponse = parse_json(response).await?;
     Ok(Ok(token.access_token))
 }
