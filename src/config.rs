@@ -39,8 +39,7 @@ pub(crate) fn platform_web_origin() -> String {
     api.strip_suffix("/api").map(str::to_string).unwrap_or(api)
 }
 
-/// The address of a game's Environment, e.g. `dev-chess` → https://dev-chess.gbandit.com.
-/// Games are served beside the platform's own hosts, on one base domain.
+/// The address of a game's Environment, e.g. `dev-chess` → https://dev-chess.gbandit.app.
 pub(crate) fn game_origin(environment_slug: &str) -> Result<String> {
     let web = platform_web_origin();
     let Some((scheme, host)) = web.split_once("://") else {
@@ -49,7 +48,19 @@ pub(crate) fn game_origin(environment_slug: &str) -> Result<String> {
     let Some(base_domain) = host.strip_prefix("platform.") else {
         bail!("the platform origin {web} is not platform.<base domain>");
     };
-    Ok(format!("{scheme}://{environment_slug}.{base_domain}"))
+    let game_base_domain = game_base_domain(base_domain)?;
+    Ok(format!("{scheme}://{environment_slug}.{game_base_domain}"))
+}
+
+/// Games answer on a domain of their own beside the platform's: gbandit.app
+/// beside gbandit.com, and `<instance>-app.gbandit` beside a dev instance's
+/// `<instance>.gbandit`.
+fn game_base_domain(base_domain: &str) -> Result<String> {
+    match base_domain.split_once('.') {
+        Some((instance, "gbandit")) => Ok(format!("{instance}-app.gbandit")),
+        Some((name, _)) => Ok(format!("{name}.app")),
+        None => bail!("the platform's domain {base_domain} has no top-level domain"),
+    }
 }
 
 pub(crate) fn resolve_project(cli_project: Option<String>) -> Result<String> {

@@ -145,8 +145,8 @@ mod tests {
             title: "Space Shooter".into(),
             cover_image_url: cover.then(|| "https://assets.gbandit.com/c.webp".into()),
             published_at: published.then(|| "2026-10-03T12:00:00Z".into()),
-            play_url: "https://space-shooter.gbandit.com".into(),
-            dev_url: "https://dev-space-shooter.gbandit.com".into(),
+            play_url: "https://space-shooter.gbandit.app".into(),
+            dev_url: "https://dev-space-shooter.gbandit.app".into(),
             deletes_at: None,
         }
     }

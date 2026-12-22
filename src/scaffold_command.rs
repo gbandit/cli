@@ -172,7 +172,7 @@ async fn prompt_available_slug<R: BufRead>(
     loop {
         let slug = prompt_with_default(
             stdin,
-            "Project slug (your game will be at your-slug.gbandit.com)",
+            "Project slug (your game will be at your-slug.gbandit.app)",
             &default,
             validate_slug_input,
         )?;
